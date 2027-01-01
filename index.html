@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="hi-Latn">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#1e3a8a">
+<title>SHUBHAM Classes</title>
+<style>
+body{margin:0;font:16px system-ui,sans-serif;background:#eef2fb;color:#14213d}
+header{background:#1e3a8a;color:#fff;padding:14px 16px;display:flex;justify-content:space-between;align-items:center;gap:8px}
+header b{font-size:1.2rem}
+main{max-width:640px;margin:auto;padding:12px}
+nav{display:flex;gap:6px;overflow-x:auto;margin-bottom:10px}
+.card{background:#fff;border-radius:14px;padding:14px;margin-bottom:10px;box-shadow:0 2px 8px #1e3a8a1a;overflow-wrap:anywhere}
+input,select,textarea,button{font:inherit;box-sizing:border-box;padding:10px;border-radius:9px;border:1px solid #c7d0e8;margin:4px 0}
+input,select,textarea{width:100%;background:#fff}
+button{background:#1e3a8a;color:#fff;border:0;font-weight:600;white-space:nowrap}
+button.alt{background:#dbe3f8;color:#1e3a8a}
+button.red{background:#c62828}
+img{max-width:100%;border-radius:10px;display:block;margin:6px 0}
+label{font-size:.85rem;color:#52607a}
+.row{display:flex;justify-content:space-between;align-items:center;gap:8px}
+#msg{position:fixed;bottom:14px;left:50%;transform:translateX(-50%);background:#14213d;color:#fff;padding:10px 16px;border-radius:10px;width:max-content;max-width:85%}
+#msg:empty{display:none}
+</style>
+</head>
+<body>
+<header><b>🎓 SHUBHAM Classes</b><button id="out" class="alt" hidden>Logout</button></header>
+<main><nav id="nav"></nav><div id="view"><div class="card">Load ho raha hai...</div></div></main>
+<div id="msg"></div>
+<script type="module">
+/* ===== Apna Firebase config yahan daalo ===== */
+const firebaseConfig = {
+  apiKey: "AIzaSyDRGCs9cFsHRXoygRhFJfiW5RaENbaHp9k",
+  authDomain: "shubham-clssses.firebaseapp.com",
+  projectId: "shubham-clssses",
+  appId: "1:941995207888:web:009290c4acc04e4c71c2d5"
+};
+/* ============================================ */
+const DOMAIN = '@shubham-classes.app';
+const $ = id => document.getElementById(id);
+const view = $('view'), nav = $('nav');
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const img = src => String(src || '').startsWith('data:image/') ? `<img src="${esc(src)}">` : '';
+const today = () => new Date().toLocaleDateString('en-CA');
+const card = h => `<div class="card">${h}</div>`;
+const newest = list => list.sort((a, b) => String(b.date).localeCompare(String(a.date)));
+let timer;
+function toast(t) { $('msg').textContent = t; clearTimeout(timer); timer = setTimeout(() => $('msg').textContent = '', 3500); }
+
+let A, F, auth, db, app, user;
+
+// photo ko chhota karke text banata hai (Firestore me 1 MB ki limit hai)
+async function photo(input, max = 340000) {
+  const file = input.files[0];
+  if (!file) return '';
+  const bmp = await createImageBitmap(file);
+  let size = 1400, q = .8, out;
+  do {
+    const k = Math.min(1, size / Math.max(bmp.width, bmp.height));
+    const c = document.createElement('canvas');
+    c.width = bmp.width * k; c.height = bmp.height * k;
+    c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+    out = c.toDataURL('image/jpeg', q);
+    size *= .8; q = Math.max(.5, q - .08);
+  } while (out.length > max);
+  return out;
+}
+
+const all = async (name, mine) => {
+  const ref = F.collection(db, name);
+  const snap = await F.getDocs(mine ? F.query(ref, F.where('studentId', '==', user.id)) : ref);
+  return snap.docs.map(d => ({ id: d.id, ...d.data() }));
+};
+const students = async () => (await all('users')).filter(u => u.role === 'student').sort((a, b) => a.name.localeCompare(b.name));
+const options = list => list.map(s => `<option value="${esc(s.id)}">${esc(s.name)} (${esc(s.batch)})</option>`).join('');
+
+// button click: double tap roko, error dikhao
+function on(el, fn) {
+  el.onclick = async () => {
+    el.disabled = true;
+    try { await fn(); } catch (e) { toast('Error: ' + (e.code || e.message)); }
+    el.disabled = false;
+  };
+}
+
+/* ---------- Student ---------- */
+const studentTabs = {
+  'Home': async () => {
+    const att = newest(await all('attendance', true));
+    const p = att.filter(a => a.present).length;
+    const due = (user.feeTotal || 0) - (user.feePaid || 0);
+    view.innerHTML = card(`<b>${esc(user.name)}</b><br>Batch: ${esc(user.batch)}`)
+      + card(`Fee baaki: <b>₹${esc(due)}</b><br><label>Total ₹${esc(user.feeTotal || 0)}, jama ₹${esc(user.feePaid || 0)}</label>`)
+      + card(`Attendance: <b>${att.length ? Math.round(p / att.length * 100) + '%' : '—'}</b> (${p}/${att.length})<br>` + att.slice(0, 15).map(a => `${esc(a.date)} ${a.present ? '✅' : '❌'}`).join('<br>'));
+  },
+  'Marks': async () => {
+    const list = newest(await all('marks', true));
+    view.innerHTML = list.map(m => card(`<div class="row"><span>${esc(m.test)}<br><label>${esc(m.date)}</label></span><b>${esc(m.marks)}/${esc(m.max)}</b></div>`)).join('') || card('Abhi koi marks nahi');
+  },
+  'Papers': () => papers(false),
+  'Doubt': async () => {
+    const list = newest(await all('doubts', true));
+    view.innerHTML = card(`<b>Naya doubt</b><textarea id="q" placeholder="Apna doubt likho"></textarea><label>Photo (optional)</label><input type="file" id="qp" accept="image/*"><button id="send">Bhejo</button>`)
+      + list.map(d => card(`<label>${esc(d.date)}</label><p>${esc(d.text)}</p>${img(d.photo)}`
+        + (d.reply || d.replyPhoto ? `<b>✅ Jawab:</b><p>${esc(d.reply)}</p>${img(d.replyPhoto)}` : '<label>⏳ Jawab aana baaki</label>'))).join('');
+    on($('send'), async () => {
+      const text = $('q').value.trim(), pic = await photo($('qp'));
+      if (!text && !pic) return toast('Doubt likho ya photo lagao');
+      await F.addDoc(F.collection(db, 'doubts'), { studentId: user.id, studentName: user.name, text, photo: pic, reply: '', replyPhoto: '', date: today() });
+      toast('Doubt bhej diya'); await studentTabs.Doubt();
+    });
+  }
+};
+
+/* ---------- Teacher + Admin ---------- */
+async function papers(canEdit) {
+  let list = newest(await all('papers'));
+  if (!canEdit) list = list.filter(p => !p.batch || p.batch.toLowerCase() === String(user.batch).toLowerCase());
+  const form = canEdit ? card(`<b>Naya test paper</b><input id="pt" placeholder="Title"><input id="pb" placeholder="Batch (khali = sabke liye)"><label>Paper ki photo</label><input type="file" id="pp" accept="image/*"><label>Solution ki photo</label><input type="file" id="ps" accept="image/*"><input id="pl" placeholder="Ya PDF ka https link (Drive)"><button id="padd">Upload</button>`) : '';
+  view.innerHTML = form + (list.map(p => card(`<b>${esc(p.title)}</b> <label>${esc(p.date)} ${esc(p.batch)}</label>${img(p.paper)}${p.solution ? '<b>Solution</b>' + img(p.solution) : ''}`
+    + (String(p.link).startsWith('https://') ? `<a href="${esc(p.link)}" target="_blank" rel="noopener">PDF kholo</a><br>` : '')
+    + (canEdit ? `<button class="red" data-del="${esc(p.id)}">Delete</button>` : ''))).join('') || card('Abhi koi paper nahi'));
+  if (!canEdit) return;
+  on($('padd'), async () => {
+    const title = $('pt').value.trim();
+    if (!title) return toast('Title likho');
+    await F.addDoc(F.collection(db, 'papers'), { title, batch: $('pb').value.trim(), paper: await photo($('pp')), solution: await photo($('ps')), link: $('pl').value.trim(), date: today() });
+    toast('Paper upload ho gaya'); await papers(true);
+  });
+  view.querySelectorAll('[data-del]').forEach(b => on(b, async () => {
+    if (b.textContent !== 'Pakka delete?') { b.textContent = 'Pakka delete?'; return; }
+    await F.deleteDoc(F.doc(db, 'papers', b.dataset.del)); await papers(true);
+  }));
+}
+
+const staffTabs = {
+  'Attendance': async () => {
+    const [list, att] = [await students(), await all('attendance')];
+    view.innerHTML = card(`<label>Date</label><input type="date" id="ad" value="${today()}">`)
+      + card(list.map(s => {
+        const mine = att.filter(a => a.studentId === s.id), p = mine.filter(a => a.present).length;
+        return `<div class="row"><span>${esc(s.name)}<br><label>${esc(s.batch)} • ${p}/${mine.length} din</label></span><span><button class="alt" data-s="${esc(s.id)}" data-p="1">✅</button> <button class="alt" data-s="${esc(s.id)}" data-p="0">❌</button></span></div>`;
+      }).join('') || 'Pehle student add karo');
+    view.querySelectorAll('[data-s]').forEach(b => on(b, async () => {
+      const date = $('ad').value, studentId = b.dataset.s, present = b.dataset.p === '1';
+      if (!date) return toast('Date chuno');
+      await F.setDoc(F.doc(db, 'attendance', date + '_' + studentId), { studentId, date, present });
+      b.parentElement.querySelectorAll('button').forEach(x => x.className = 'alt');
+      b.className = ''; toast('Save ho gaya');
+    }));
+  },
+  'Marks': async () => {
+    const list = await students(), marks = newest(await all('marks'));
+    const names = Object.fromEntries(list.map(s => [s.id, s.name]));
+    view.innerHTML = card(`<b>Test ke number</b><select id="ms">${options(list)}</select><input id="mt" placeholder="Test ka naam"><input id="mm" type="number" placeholder="Mile number"><input id="mx" type="number" placeholder="Total number"><button id="madd">Upload</button>`)
+      + marks.slice(0, 50).map(m => card(`<div class="row"><span>${esc(names[m.studentId])}<br><label>${esc(m.test)} • ${esc(m.date)}</label></span><b>${esc(m.marks)}/${esc(m.max)}</b></div>`)).join('');
+    on($('madd'), async () => {
+      const studentId = $('ms').value, test = $('mt').value.trim(), got = $('mm').value, max = $('mx').value;
+      if (!studentId || !test || got === '' || max === '' || +got > +max) return toast('Saari details sahi bharo');
+      await F.addDoc(F.collection(db, 'marks'), { studentId, test, marks: +got, max: +max, date: today() });
+      toast('Number upload ho gaye'); await staffTabs.Marks();
+    });
+  },
+  'Papers': () => papers(true),
+  'Doubts': async () => {
+    const list = newest(await all('doubts'));
+    list.sort((a, b) => !!(a.reply || a.replyPhoto) - !!(b.reply || b.replyPhoto));
+    view.innerHTML = list.map((d, i) => card(`<b>${esc(d.studentName)}</b> <label>${esc(d.date)}</label><p>${esc(d.text)}</p>${img(d.photo)}${img(d.replyPhoto)}<textarea id="r${i}" placeholder="Solution likho">${esc(d.reply)}</textarea><label>Solution ki photo</label><input type="file" id="f${i}" accept="image/*"><button id="b${i}">Jawab bhejo</button>`)).join('') || card('Koi doubt nahi');
+    list.forEach((d, i) => on($('b' + i), async () => {
+      const reply = $('r' + i).value.trim(), replyPhoto = await photo($('f' + i)) || d.replyPhoto;
+      if (!reply && !replyPhoto) return toast('Jawab likho ya photo lagao');
+      await F.updateDoc(F.doc(db, 'doubts', d.id), { reply, replyPhoto });
+      toast('Jawab bhej diya'); await staffTabs.Doubts();
+    }));
+  }
+};
+
+const adminTabs = {
+  'Users': async () => {
+    const list = (await all('users')).filter(u => u.id !== user.id).sort((a, b) => a.name.localeCompare(b.name));
+    view.innerHTML = card(`<b>Naya account</b><select id="nr"><option value="student">Student</option><option value="teacher">Teacher</option></select><input id="nn" placeholder="Naam"><input id="ni" placeholder="Login ID (mobile number)"><input id="np" placeholder="Password (6+ akshar)"><input id="nb" placeholder="Batch (jaise 10th)"><input id="nf" type="number" placeholder="Total fee"><button id="nadd">Banao</button>`)
+      + list.map((u, i) => card(`<div class="row"><span><b>${esc(u.name)}</b> ${u.blocked ? '🚫' : ''}<br><label>${esc(u.role)} • ${esc(u.loginId)} • ${esc(u.batch)}</label></span><button class="${u.blocked ? '' : 'red'}" id="k${i}">${u.blocked ? 'Unblock' : 'Block'}</button></div>`
+        + (u.role === 'student' ? `<label>Total fee</label><input type="number" id="t${i}" value="${esc(u.feeTotal || 0)}"><label>Jama fee</label><input type="number" id="p${i}" value="${esc(u.feePaid || 0)}"><div class="row"><b>Baaki ₹${esc((u.feeTotal || 0) - (u.feePaid || 0))}</b><button id="s${i}">Fee save</button></div>` : ''))).join('');
+    on($('nadd'), async () => {
+      const name = $('nn').value.trim(), loginId = $('ni').value.trim().toLowerCase(), pass = $('np').value;
+      if (!name || !/^[a-z0-9._-]+$/.test(loginId) || pass.length < 6) return toast('Naam, ID (bina space) aur 6+ password do');
+      // dusra app instance, taaki admin logout na ho
+      const other = app.other ||= A.initializeAuth(app.second, { persistence: A.inMemoryPersistence });
+      const cred = await A.createUserWithEmailAndPassword(other, loginId + DOMAIN, pass);
+      await F.setDoc(F.doc(db, 'users', cred.user.uid), { name, loginId, role: $('nr').value, batch: $('nb').value.trim(), blocked: false, feeTotal: +$('nf').value || 0, feePaid: 0 });
+      await A.signOut(other);
+      toast('Account ban gaya'); await adminTabs.Users();
+    });
+    list.forEach((u, i) => {
+      on($('k' + i), async () => { await F.updateDoc(F.doc(db, 'users', u.id), { blocked: !u.blocked }); await adminTabs.Users(); });
+      if ($('s' + i)) on($('s' + i), async () => {
+        await F.updateDoc(F.doc(db, 'users', u.id), { feeTotal: +$('t' + i).value || 0, feePaid: +$('p' + i).value || 0 });
+        toast('Fee save ho gayi'); await adminTabs.Users();
+      });
+    });
+  },
+  ...staffTabs
+};
+
+/* ---------- Login ---------- */
+async function open(tabs, name) {
+  nav.querySelectorAll('button').forEach(b => b.className = b.textContent === name ? '' : 'alt');
+  view.innerHTML = card('Load ho raha hai...');
+  // block hua ho to turant bahar
+  const me = await F.getDoc(F.doc(db, 'users', user.id));
+  if (!me.exists() || me.data().blocked) return kick();
+  user = { id: user.id, ...me.data() };
+  await tabs[name]();
+}
+const safeOpen = (tabs, name) => open(tabs, name).catch(e => view.innerHTML = card('Error: ' + esc(e.code || e.message)));
+
+async function kick() { await A.signOut(auth); toast('Account block hai. Admin se baat karo.'); }
+
+function loginScreen() {
+  user = null; nav.innerHTML = ''; $('out').hidden = true;
+  view.innerHTML = card(`<h3>Login</h3><input id="id" placeholder="Login ID" autocomplete="username"><input id="pw" type="password" placeholder="Password" autocomplete="current-password"><button id="in">Login</button><br><label>ID aur password admin se lo</label>`);
+  on($('in'), async () => {
+    await A.signInWithEmailAndPassword(auth, $('id').value.trim().toLowerCase() + DOMAIN, $('pw').value);
+  });
+}
+
+async function start() {
+  if (firebaseConfig.apiKey.startsWith('PASTE')) {
+    view.innerHTML = card('⚙️ Setup baaki hai: is file me Firebase config daalna hai.');
+    return;
+  }
+  const base = 'https://www.gstatic.com/firebasejs/10.12.0/firebase-';
+  const [core, a, f] = await Promise.all([import(base + 'app.js'), import(base + 'auth.js'), import(base + 'firestore.js')]);
+  A = a; F = f;
+  app = { main: core.initializeApp(firebaseConfig), second: core.initializeApp(firebaseConfig, 'second') };
+  auth = A.getAuth(app.main); db = F.getFirestore(app.main);
+  $('out').onclick = () => A.signOut(auth);
+  A.onAuthStateChanged(auth, async cur => {
+    if (!cur) return loginScreen();
+    try {
+      const me = await F.getDoc(F.doc(db, 'users', cur.uid));
+      if (!me.exists() || me.data().blocked) return kick();
+      user = { id: cur.uid, ...me.data() };
+      $('out').hidden = false;
+      const tabs = user.role === 'admin' ? adminTabs : user.role === 'teacher' ? staffTabs : studentTabs;
+      nav.innerHTML = Object.keys(tabs).map(t => `<button>${t}</button>`).join('');
+      nav.querySelectorAll('button').forEach(b => b.onclick = () => safeOpen(tabs, b.textContent));
+      safeOpen(tabs, Object.keys(tabs)[0]);
+    } catch (e) { view.innerHTML = card('Error: ' + esc(e.code || e.message)); }
+  });
+}
+start().catch(e => view.innerHTML = card('Load nahi hua, internet check karo. ' + esc(e.message)));
+</script>
+</body>
+</html>
